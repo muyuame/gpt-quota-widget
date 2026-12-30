@@ -1,8 +1,18 @@
 # GPT 额度挂件 · Codex 桌面伴侣
 
-基于开源桌面挂件底座与 **OpenAI Codex** 原生跟随架构打造的 **GPT 角色桌面额度挂件**及配套 Codex 本地插件，实时展示 ChatGPT 订阅剩余额度与每轮消耗变化。
+在 Codex 窗口旁查看 ChatGPT 订阅剩余额度、每轮消耗和最近 30 天的额度走势。你也可以让挂件独立显示在桌面上，或通过配套的 Codex 本地插件查询额度。
 
 > ⚠️ **克隆提醒**：请完整克隆**整个仓库**（不要仅下载 `gpt-quota-plugin-source/` 子目录），因为插件入口需要调用相邻 `codex-quota-widget/` 目录中的桌面运行与气泡界面程序。
+
+## 额度走势
+
+将鼠标移到角色上，点击菜单按钮，选择 **额度走势**。可以切换近 **24 小时、7 天、30 天**，查看 5 小时额度和每周额度还剩多少。
+
+<img src="docs/images/quota-history.png" width="360" alt="额度走势菜单示例，蓝线表示 5 小时剩余额度，绿线表示每周剩余额度">
+
+*图中使用模拟数据。鼠标悬停在曲线上，或聚焦图表后按左右方向键，可逐条查看记录时间和变化量。*
+
+挂件在订阅模式下运行时，每 10 分钟记录一次。首次使用从当前读数开始，重置或缺少记录时曲线会断开。历史按账号分开保存在本机，滚动保留 30 天。[了解采样规则与数据存储](codex-quota-widget/README.md#额度走势)
 
 ## 核心特性
 
@@ -41,6 +51,8 @@ cd gpt-quota-widget
 
 安装脚本会校验相邻的 `codex-quota-widget/` 完整性、生成适配本机路径的 MCP 配置并注册 `gpt-quota-widget@gpt-quota-local` 插件（也可直接运行 `codex-quota-widget\安装Codex插件.cmd`）。安装后新开 Codex 对话即可语音/文字调用。
 
+如果之前已用 Git 克隆仓库并安装插件，先双击 **停止挂件.cmd**，在仓库根目录执行 `git pull --ff-only`，再启动挂件。此次更新无需重新安装插件。
+
 ### 3. 启动与管理桌面挂件
 
 进入 `codex-quota-widget/` 目录，双击对应脚本即可：
@@ -55,7 +67,7 @@ cd gpt-quota-widget
 ## 官方额度读取原理
 
 - 调用本机 Codex CLI 提供的官方只读 RPC：`codex app-server --listen stdio://` 下的 `account/rateLimits/read`，通过 `剩余百分比 = clamp(100 - usedPercent, 0, 100)` 计算各窗口余量。
-- 全程仅在本机进行只读通讯，不发起模型推理请求、不消费任何付费额度、不修改 Codex 主程序文件，也不读取或持久化登录凭据（账号切换会自动丢弃旧缓存，离线或暂不可用时清晰标注状态）。
+- 挂件不发起模型推理请求，不修改 Codex 主程序文件。历史记录使用本机登录信息中的账号标识摘要来区分账号，不保存登录凭据、账号原文或聊天内容。离线时不会用旧读数填补缺失的记录。
 
 ## 运行测试
 
@@ -63,6 +75,12 @@ cd gpt-quota-widget
 # 挂件单元测试（协议、缓存、安全与交互等）
 cd codex-quota-widget
 npm test
+
+# 单独验证额度历史的采样、存储、曲线和本地接口
+node --test tests/quota-history.test.mjs tests/quota-history-ui.test.mjs tests/dispatcher-integration.test.mjs
+
+# Windows 桌面交互测试（需先启动过挂件以安装 Electron，测试使用模拟数据）
+node scripts/verify-quota-desktop.mjs
 
 # Electron 桌面渲染与系统审计烟测
 node tests/desktop-audit-smoke.mjs

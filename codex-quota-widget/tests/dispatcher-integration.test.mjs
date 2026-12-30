@@ -29,6 +29,43 @@ async function setup(t, options = {}) {
   return { server, state, service, root, request };
 }
 
+test('history samples in the background only in subscription mode and serves a read-only graph', async t => {
+  const now = Date.UTC(2026, 5, 1, 0, 2);
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now });
+  let calls = 0;
+  const quotaService = {
+    async get() {
+      calls++;
+      return { available: true, observedAt: Date.now(), windows: [
+        { limitId: 'codex', windowDurationMins: 300, remainingPercent: 100 - calls },
+        { limitId: 'codex', windowDurationMins: 10080, remainingPercent: 42 },
+      ] };
+    },
+    close() {},
+  };
+  const { server, request, service } = await setup(t, { autoRefresh: true, quotaService });
+  await fs.mkdir(service.config.codexHome, { recursive: true });
+  await fs.writeFile(path.join(service.config.codexHome, 'auth.json'), JSON.stringify({ tokens: { account_id: 'fixture' } }));
+  const history = async () => (await request('/api/quota-history')).payload.points;
+  const mode = value => server.dispatch('/api/display-mode', { method: 'POST', body: { mode: value } });
+  assert.equal(calls, 0);
+  assert.deepEqual(await history(), []);
+  await mode('subscription');
+  assert.equal((await history())[0].five, 99);
+  assert.equal((await request('/api/quota-history', 'POST')).status, 405);
+  assert.equal((await server.dispatch('/quota-history.js')).status, 200);
+  assert.match((await server.dispatch('/widget.html')).body.toString(), /src="\/quota-history\.js"/);
+  for (let i = 0; i < 10; i++) {
+    t.mock.timers.tick(60000);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.deepEqual((await history()).map(p => [p.five, p.week]), [[99, 42], [98, 42]]);
+  await mode('api');
+  t.mock.timers.tick(600000);
+  assert.equal(calls, 2);
+  assert.deepEqual(await history(), []);
+});
+
 test('media policy and the guarded script are served locally before widget startup', async t => {
   const { server, request } = await setup(t);
   const policy = await request('/api/media-policy'); assert.equal(policy.status, 200); assert.deepEqual(policy.payload.policy, MEDIA_POLICY);

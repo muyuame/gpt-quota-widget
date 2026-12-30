@@ -16,20 +16,23 @@
     const actions=el(overview,'div','','whale-dashboard-actions');
     const refreshButton=el(actions,'button','刷新');refreshButton.onclick=()=>refresh(true);
     const modeOpen=header.querySelector('.whale-mode-open');actions.append(modeOpen);
+    const history=el(scroll,'section','','whale-history');
+    const trends=window.WhaleQuotaHistory.create(history);
     const usage=el(scroll,'section','','whale-usage-page');usage.append(usageArea);
     const tokenUsage=el(usage,'section','','whale-token-usage');
     scroll.append(settings);settings.classList.add('whale-settings-page');
     // The legacy navigation button remains available from the API overview.
     const legacyNav=[...menu.children].find(e=>e.matches('[data-account-api]'));
     if(legacyNav)overview.append(legacyNav);
-    const tabs={};const panels={overview,usage,settings};
-    for(const [name,label] of [['overview','概览'],['usage','用量'],['settings','设置']]){
+    const tabs={};const panels={overview,history,usage,settings};
+    for(const [name,label] of [['overview','概览'],['history','额度走势'],['usage','用量'],['settings','设置']]){
       const button=el(nav,'button',label);button.id='whale-tab-'+name;button.dataset.page=name;button.setAttribute('role','tab');button.setAttribute('aria-controls','whale-page-'+name);button.onclick=()=>select(name);tabs[name]=button;
       panels[name].id='whale-page-'+name;panels[name].setAttribute('role','tabpanel');panels[name].setAttribute('aria-labelledby',button.id);
     }
     nav.addEventListener('keydown',event=>{
       if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-      const keys=Object.keys(tabs),current=keys.indexOf(page);const next=event.key==='Home'?0:event.key==='End'?2:(current+(event.key==='ArrowRight'?1:2))%3;
+      const keys=Object.keys(tabs).filter(key=>!tabs[key].hidden),current=keys.indexOf(page);
+      const next=event.key==='Home'?0:event.key==='End'?keys.length-1:(current+(event.key==='ArrowRight'?1:-1)+keys.length)%keys.length;
       event.preventDefault();select(keys[next]);tabs[keys[next]].focus();
     });
     const finite=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
@@ -84,24 +87,29 @@
       }catch{if(own===generation){if(mode==='api')balance={ok:false};render();}}
       finally{if(own===generation)refreshButton.disabled=false;}
     }
-    function select(next){
-      if(!panels[next])return;page=next;
+    function select(next,reload=false){
+      if(!panels[next])return;
+      const api=account.mode==='api',open=menu.classList.contains('dshwv-menu-open'),previous=page;
+      tabs.history.hidden=api;
+      page=api&&next==='history'?'overview':next;
       for(const [key,panel] of Object.entries(panels)){panel.hidden=key!==page;tabs[key].setAttribute('aria-selected',String(key===page));tabs[key].tabIndex=key===page?0:-1;}
-      const api=account.mode==='api';usageArea.hidden=!api;tokenUsage.hidden=api;
+      usageArea.hidden=!api;tokenUsage.hidden=api;
       window.WhaleLegacyUsage.stop();
-      if(page==='usage'&&api&&menu.classList.contains('dshwv-menu-open'))window.WhaleLegacyUsage.start();
+      if(page==='usage'&&api&&open)window.WhaleLegacyUsage.start();
+      if(page==='history'&&open)trends.refresh();else trends.clear();
+      if(open&&page!=='history'&&(reload||previous==='history'))refresh();
       scroll.scrollTop=0;render();window.WhaleRendering?.presentFor(100);
     }
     window.WhaleDashboard={select,refresh,get page(){return page;}};
     let wasOpen=false;new MutationObserver(()=>{
       const open=menu.classList.contains('dshwv-menu-open');if(open===wasOpen)return;wasOpen=open;
-      if(open){select(page);refresh();}else{window.WhaleLegacyUsage.stop();generation++;refreshButton.disabled=false;}
+      if(open){select(page,true);}else{window.WhaleLegacyUsage.stop();trends.clear();generation++;refreshButton.disabled=false;}
     }).observe(menu,{attributes:true,attributeFilter:['class']});
-    window.addEventListener('whale-account-view',()=>{generation++;lastNotice=null;select(page);if(wasOpen)refresh();});
+    window.addEventListener('whale-account-view',()=>{generation++;lastNotice=null;select(page,true);});
     window.addEventListener('whale-turn-notice',event=>{lastNotice=event.detail;render();});
     window.addEventListener('whale-balance',event=>{balance=event.detail;if(account.mode==='api')render();});
     window.WhaleMoney.onChange(()=>{if(account.mode==='api')render();});
-    setInterval(()=>{if(wasOpen&&page!=='settings')refresh();},30000);
+    setInterval(()=>{if(wasOpen&&page!=='settings'){if(page==='history')trends.refresh();else refresh();}},30000);
     // Moving existing nodes preserves all original handlers and values.
     if(originalControls.some(control=>!settings.contains(control)))throw Error('Dashboard lost an existing settings control');
     select('overview');

@@ -79,6 +79,10 @@ html.desktop .icon-button:focus-visible{outline:2px solid #8497d3;border-radius:
 html.desktop .whale-dashboard{width:400px!important;height:520px!important;max-width:calc(100vw - 16px)!important;max-height:calc(100vh - 24px)!important;padding:16px;border-radius:16px}
 html.desktop .whale-dashboard .whale-account-menu{padding:0 0 10px;margin:0;border:0}
 html.desktop .whale-dashboard .whale-account-menu>strong{font-size:17px;margin-bottom:12px}
+/* Keep overlapping bubble controls below the open menu. */
+html.desktop:has(.dshwv-menu-open) .whale-account-card{z-index:9999}
+html.desktop .whale-dashboard .whale-account-menu [role=group]:has(>button[aria-pressed=true]:only-child){display:none}
+html.desktop .whale-dashboard .whale-account-menu:has(button[aria-pressed=true]:only-child)>strong{margin-bottom:0}
 html.desktop .whale-dashboard .whale-account-menu>.whale-mode-description,html.desktop .whale-dashboard .whale-account-menu>small{display:none}
 html.desktop .whale-dashboard-tabs{flex:0 0 auto;display:flex;gap:24px;border-bottom:1px solid #e5eaf2;margin-bottom:14px}
 html.desktop .whale-dashboard-tabs button{border:0;background:transparent;border-radius:0;padding:8px 0 10px;font-size:13px;color:#798498}
@@ -112,6 +116,30 @@ html.desktop .whale-quota-box progress{-webkit-appearance:none;appearance:none;b
 html.desktop .whale-quota-box progress::-webkit-progress-bar{background:#edf0f7;border-radius:6px}
 html.desktop .whale-quota-box progress::-webkit-progress-value{background:#4964bc;border-radius:6px}
 html.desktop .whale-quota-box:nth-child(2) progress::-webkit-progress-value{background:#618b83}
+
+/* Subscription history shares the overview's two window colors. */
+.whale-history{font:12px/1.45 'Segoe UI','Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums;color:#344561}
+.whale-history-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.whale-history-title{font-size:14px}
+.whale-history-range{display:flex;gap:2px;background:#eff2f8;border-radius:9px;padding:3px}
+.whale-history-option{padding:5px 12px;color:#596981;background:transparent;border:0;border-radius:6px;white-space:nowrap}
+.whale-history-option:hover{color:#304b9d}
+.whale-history-option[aria-pressed=true]{color:#344b94;font-weight:600;background:#fff;box-shadow:0 1px 4px #1c30551a}
+.whale-history-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0 12px}
+.whale-history-five,.whale-history [data-series=five]{--series:#4964bc}
+.whale-history-week,.whale-history [data-series=week]{--series:#358276}
+.whale-history-label{display:flex;align-items:center;gap:6px;color:#4b5d77}
+.whale-history-label:before{content:"";display:block;width:9px;height:9px;border-radius:50%;background:var(--series)}
+.whale-history-value{font-size:23px;font-weight:600;color:var(--series);margin-right:8px}
+.whale-history-delta{font-size:11px;color:#61708a;white-space:nowrap}
+.whale-history-chart{display:block;width:100%;cursor:crosshair;overflow:visible}
+.whale-history-chart:focus-visible{outline:2px solid #6384d5;outline-offset:2px;border-radius:4px}
+.whale-history-chart text{font-size:11px;fill:#657691}
+.whale-history-chart path{fill:none;stroke:var(--series);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.whale-history-chart circle{fill:var(--series);stroke:#fff;stroke-width:1.5}
+.whale-history-stamp{margin:14px 0 6px;padding-top:10px;border-top:1px solid #e6eaf2;white-space:pre-wrap;color:#4e607d}
+.whale-history-note{font-size:11px;line-height:1.7;color:#6b7990;white-space:pre-line}
+.whale-history-body[hidden]+.whale-history-note{margin:22px auto;padding:20px 16px;border-radius:10px;background:#f6f8fc;font-size:12px}
 
 /* One inset rectangle shared by every bubble scene. Its corners sit inside the
    white ellipse (center 454,248; radii 373,232 in the 1026x700 SVG). */

@@ -10,6 +10,7 @@ import { createFxService } from './fx.mjs';
 import { MEDIA_POLICY } from '../lib/media-validation.mjs';
 import { createInsightsService } from './insights.mjs';
 import { createQuotaService } from './codex-quota.mjs';
+import { createQuotaHistory } from './quota-history.mjs';
 import { createQuotaTurnTracker } from './quota-turns.mjs';
 import { pricingSchedule } from './pricing-schedule.mjs';
 import { importWorkshop, exportWorkshop } from '../lib/workshop.mjs';
@@ -34,6 +35,7 @@ export function createDispatcher({ dataDir = DATA_HOME, service = null, monitor 
   const quota = quotaService || createQuotaService({ codexHome: whale.config.codexHome });
   const displayModeFile = path.join(dataDir, 'display-mode.json');
   const displayMode = () => readJson(displayModeFile, {}).mode === 'subscription' ? 'subscription' : 'api';
+  const history = createQuotaHistory({ dataDir, codexHome: whale.config.codexHome, quota, enabled: () => displayMode() === 'subscription' });
   const quotaTurns = createQuotaTurnTracker(quota);
   const routes = new Map(), effects = [];
   createWidgetHost(dataDir).apply({ whale, webServer: { register: r => { routes.set(r.path, r.handler); return () => routes.delete(r.path); }, tapIndex: () => () => {} }, effect: f => effects.push(f()) });
@@ -42,10 +44,14 @@ export function createDispatcher({ dataDir = DATA_HOME, service = null, monitor 
     onEnd: meta => displayMode() === 'subscription' ? quotaTurns.end(meta) : undefined,
   }) : null;
   watcher?.start();
-  const timer = autoRefresh ? setInterval(() => { if (displayMode() === 'api') whale.getBalance().catch(() => {}); }, 60000) : null;
+  function refreshBackground() {
+    history.tick().catch(() => {});
+    if (displayMode() === 'api') whale.getBalance().catch(() => {});
+  }
+  const timer = autoRefresh ? setInterval(refreshBackground, 60000) : null;
   timer?.unref();
   if (autoRefresh) {
-    if (displayMode() === 'api') whale.getBalance().catch(() => {});
+    refreshBackground();
     fx.start().catch(() => {});
   }
   const stateFile = path.join(dataDir, 'ui-state.json');
@@ -73,7 +79,12 @@ export function createDispatcher({ dataDir = DATA_HOME, service = null, monitor 
         const input=parsed();
         if (!['api','subscription'].includes(input.mode)) return jsonResult(400,{ok:false,error:'请选择 API 或会员订阅额度模式'});
         writeJson(displayModeFile,{version:1,mode:input.mode});
+        if (autoRefresh && input.mode === 'subscription') history.tick().catch(() => {});
         return jsonResult(200,{ok:true,mode:input.mode});
+      }
+      if (url.pathname === '/api/quota-history') {
+        if (method !== 'GET') return jsonResult(405, { ok: false });
+        return jsonResult(200, { ok: true, ...history.read() });
       }
       if (url.pathname === '/api/quota' && method === 'GET') return jsonResult(200, { ok: true, subscription: await quota.get({ force: url.searchParams.get('refresh') === '1' }) });
       if (url.pathname === '/api/quota-turns' && method === 'GET') {
@@ -152,6 +163,7 @@ export function createDispatcher({ dataDir = DATA_HOME, service = null, monitor 
       uiFiles['/account-view.js']='account-view.js';
       uiFiles['/shape.js']='shape.js';
       uiFiles['/dashboard.js']='dashboard.js';
+      uiFiles['/quota-history.js']='quota-history.js';
       uiFiles['/connection-settings.js']='connection-settings.js';
       uiFiles['/balance-view.js']='balance-view.js';
       let file;
@@ -187,6 +199,7 @@ export function createDispatcher({ dataDir = DATA_HOME, service = null, monitor 
     closeJob = (async () => {
       const failures = [];
       insights.close();
+      history.close();
       quota.close();
       quotaTurns.close();
       try { await fx.close(); } catch (error) { failures.push(error); }

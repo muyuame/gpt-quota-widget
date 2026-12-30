@@ -23,6 +23,97 @@ export async function makeFixture(dataDir) {
   };
   return options;
 }
+
+function mockHistory() {
+  const step = 600000, latest = Date.now() - 60000, points = [];
+  const usage = [0, 2, 4, 10, 11, 18, 19, 25, 26, 29];
+  for (let age = 30 * 144 - 1; age >= 0; age--) {
+    if (age >= 68 && age <= 76) continue; // 90 minutes offline, between resets.
+    // End 21 ten-minute samples into a five-hour window and 683 into a week.
+    const at = latest - age * step, slot = 144 * 30 + 21 - age;
+    const five = slot % 30, week = (4 * 1008 + 683 - age) % 1008;
+    const pace = 1.1 + (Math.floor(slot / 30) % 4) * 0.5;
+    points.push({ at, five: 100 - Math.round(usage[Math.floor(five / 3)] * pace), week: 100 - Math.floor(week / 12),
+      fiveReset: at + (30 - five) * step, weekReset: at + (1008 - week) * step });
+  }
+  window.__quotaFetch = window.fetch;
+  window.__quotaPoints = points;
+  window.fetch = (url, options) => url === '/api/quota-history' && (!options?.method || options.method === 'GET')
+    ? Promise.resolve(Response.json({ ok: true, points: window.__quotaPoints })) : window.__quotaFetch(url, options);
+}
+
+async function verifyHistory({ ev, wait, window, output }) {
+  const stamp = "document.querySelector('.whale-history-stamp').textContent";
+  const chart = "document.querySelector('svg.whale-history-chart')";
+  const before = await ev("({open:!!document.querySelector('.dshwv-menu-open'),page:WhaleDashboard.page})");
+  await ev(`(${mockHistory})()`);
+  try {
+    if (!before.open) await ev("document.querySelector('.dshwv-menu-btn').click()");
+    await wait("document.querySelector('.dshwv-menu-open [data-page=history]')?.checkVisibility({opacityProperty:true})", 'history tab');
+    await ev("document.querySelector('[data-page=history]').click()");
+    await wait("document.querySelector('#whale-page-history svg.whale-history-chart')?.checkVisibility()", 'quota history chart');
+    for (const days of [7, 30, 1]) {
+      const button = `document.querySelector('#whale-page-history [data-days="${days}"]')`;
+      await ev(`${button}.click()`);
+      await wait(`${button}.ariaPressed === 'true' && ${stamp}.replaceAll(',', '').includes('${days * 144 - 9}')`, days + ' day sample count');
+    }
+    const stats = await ev("document.querySelector('.whale-history-stats').textContent");
+    assert.match(stats, /72(?:\.0+)?%/);
+    assert.match(stats, /44(?:\.0+)?%/);
+    const line = await ev(`${chart}.querySelector('path[data-series=five]').getAttribute('d')`);
+    assert.ok(line.split('M').length > 2, 'five-hour path breaks across missing samples');
+    const latest = await ev(stamp);
+    const arrow = key => ev(`${chart}.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',bubbles:true}))`);
+    await arrow('ArrowLeft');
+    assert.notEqual(await ev(stamp), latest, 'left selects the previous sample');
+    await arrow('ArrowRight');
+    assert.equal(await ev(stamp), latest, 'right returns to the last sample');
+    await ev(`(() => { const chart = ${chart}, r = chart.getBoundingClientRect();
+      chart.dispatchEvent(new PointerEvent('pointermove', { clientX: r.x + r.width / 3 })); })()`);
+    assert.notEqual(await ev(stamp), latest, 'hover selects an earlier sample');
+    await ev(`${chart}.dispatchEvent(new PointerEvent('pointerleave'))`);
+    assert.equal(await ev(stamp), latest);
+    await wait("getComputedStyle(document.querySelector('.dshwv-menu-open')).opacity === '1'", 'menu transition');
+    const rect = await ev(`(() => {
+      const {x,y,width,height} = document.querySelector('.dshwv-menu-open').getBoundingClientRect();
+      return {x:Math.round(x),y:Math.round(y),width:Math.round(width),height:Math.round(height)};
+    })()`);
+    window.webContents.invalidate();
+    await pause(100);
+    fs.writeFileSync(path.join(output, 'quota-history-preview.png'), (await window.webContents.capturePage(rect)).toPNG());
+    assert.equal(await ev(`(() => {
+      const m = document.querySelector('.dshwv-menu-open'), scroll = m.querySelector('.whale-dashboard-scroll');
+      const r = m.getBoundingClientRect();
+      return scroll.scrollHeight <= scroll.clientHeight && m.contains(document.elementFromPoint(r.right-55, r.bottom-40));
+    })()`), true, 'the menu fits and the bubble cannot cover its footer');
+    assert.equal(await ev(`(() => {
+      const m = document.querySelector('.dshwv-menu-open'), scroll = m.querySelector('.whale-dashboard-scroll');
+      m.style.setProperty('width', '328px', 'important');
+      m.style.setProperty('height', '300px', 'important');
+      const fits = scroll.scrollWidth <= scroll.clientWidth && scroll.clientHeight > 0 &&
+        getComputedStyle(scroll).overflowY === 'auto';
+      m.style.removeProperty('width'); m.style.removeProperty('height');
+      return fits;
+    })()`), true, 'a compact menu can scroll vertically without horizontal clipping');
+    await ev(`window.__quotaPoints=[{...window.__quotaPoints.at(-1), five:null, fiveReset:null}]; WhaleDashboard.select('history')`);
+    await wait("document.querySelector('.whale-history-note').textContent.includes('仅有一条')", 'first observation');
+    assert.equal(await ev("document.querySelector('.whale-history-five .whale-history-value').textContent"), '—');
+    assert.match(await ev("document.querySelector('.whale-history-week').textContent"), /44%首次记录/);
+    assert.equal(await ev(`${chart}.querySelector('path[data-series=five]').getAttribute('d')`), '');
+    assert.equal(await ev(`${chart}.querySelectorAll('circle[data-series=week]').length`), 1);
+    window.webContents.invalidate();
+    await pause(100);
+    fs.writeFileSync(path.join(output, 'quota-history-first.png'), (await window.webContents.capturePage(rect)).toPNG());
+    await ev(`window.__quotaPoints=[]; WhaleDashboard.select('history')`);
+    await wait("document.querySelector('.whale-history-note').textContent.includes('等待首次')", 'empty history');
+    assert.equal(await ev(`${chart}.checkVisibility()`), false);
+  } finally {
+    await ev(`window.fetch=window.__quotaFetch; delete window.__quotaFetch; delete window.__quotaPoints;
+      WhaleDashboard.select('${before.page}');
+      if (!!document.querySelector('.dshwv-menu-open') !== ${before.open}) document.querySelector('.dshwv-menu-btn').click();`);
+  }
+}
+
 export async function verifyDesktop({ app, window, screen, setHost, setTestCursor, dispatcher, dataDir, errors, renderInfo }) {
   const output = process.env.WHALE_DESKTOP_VERIFY_DIR;
   fs.mkdirSync(output, { recursive: true });
@@ -56,6 +147,9 @@ export async function verifyDesktop({ app, window, screen, setHost, setTestCurso
     await wait("document.querySelectorAll('.quota-value').length === 2", 'quota bubble');
     assert.deepEqual(await ev("[...document.querySelectorAll('.quota-value')].map(e=>e.textContent)"), ['88%', '98%']); checks.push('remaining quota in both windows');
     assert.equal(await ev("WhaleAccountView.mode"), 'subscription'); checks.push('subscription selected on first launch');
+    await pause(600);
+    await verifyHistory({ ev, wait, window, output });
+    checks.push('quota history menu, 24-hour / 7-day / 30-day ranges, gaps and keyboard selection');
     const initialScale = await ev("document.querySelector('.dshwv-range').value");
     const scaling = [];
     for (const scale of [.6, 1, 1.8, 2.5]) {
